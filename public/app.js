@@ -1,7 +1,7 @@
 var K="sm3",COL=["#7c5cff","#ff6b9a","#1fb6e8","#12b886","#ffa94d","#c77dff"],AL="abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789",
 EMO=["😀","😂","😍","👍","🙏","🎉","🔥","📚","✏️","💡","😅","🤔","❤️","👏","😢","✅"];
 const $=i=>document.getElementById(i);
-const api=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json()).catch(()=>({ok:false,error:"Could not reach the server. Try again."}));
+const api=(u,b)=>fetch("/api/index",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({action:u.split("/").pop()},b))}).then(r=>r.json()).catch(()=>({ok:false,error:"Could not reach the server. Try again."}));
 const esc=x=>String(x==null?"":x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const rid=(n,a)=>{let s="";for(let i=0;i<n;i++)s+=a[Math.floor(Math.random()*a.length)];return s};
 function seed(){const d={teachers:[{id:"rao",name:"Prof. Rao",email:"rao@demo.edu",pw:"teach123"},{id:"kavya",name:"Ms. Kavya",email:"kavya@demo.edu",pw:"teach123"}],
