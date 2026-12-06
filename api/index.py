@@ -112,3 +112,16 @@ def login():
     if not r or not check_password_hash(r[3], str(d.get("pw", ""))):
         return jsonify(ok=False, error="ID or password is incorrect."), 401
     return jsonify(ok=True, id=r[0], name=r[1], email=r[2])
+
+
+# Vercel sends every /api/* request to this one function, so the browser calls
+# POST /api/index with {"action": "send-code" | "verify-code" | "login", ...}.
+@app.route("/api/index", methods=["GET", "POST"])
+def dispatch():
+    if request.method == "GET":
+        return health()
+    action = (request.get_json(silent=True) or {}).get("action", "")
+    fn = {"send-code": send_code, "verify-code": verify_code, "login": login}.get(action)
+    if not fn:
+        return jsonify(ok=False, error="Unknown action."), 400
+    return fn()
