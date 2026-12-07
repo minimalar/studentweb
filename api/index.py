@@ -1,8 +1,9 @@
-import os, hmac, hashlib, time, re, smtplib, ssl, secrets
+import os, hmac, hashlib, time, re, smtplib, ssl, secrets, threading
 from email.message import EmailMessage
 from flask import Flask, request, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 import psycopg2
+from psycopg2.pool import ThreadedConnectionPool
 
 app = Flask(__name__)
 
@@ -23,7 +24,8 @@ create table if not exists teachers(
   username text primary key, name text not null, email text not null unique, pw_hash text not null,
   created_at timestamptz default now());
 create table if not exists students(
-  id char(8) primary key, name text not null, class text, email text, phone text, pw_hash text not null);
+  id char(8) primary key, name text not null, class text, email text, phone text, pw_hash text not null,
+  created_by text references teachers(username));
 create table if not exists subjects(
   id serial primary key, name text not null, owner text not null references teachers(username));
 create table if not exists subject_teachers(
@@ -57,6 +59,8 @@ create table if not exists messages(
 create table if not exists app_state(id int primary key, data jsonb not null);
 """
 _ready = False
+_pool = None
+_pool_lock = threading.Lock()
 
 
 def ensure_schema():
@@ -68,6 +72,9 @@ def ensure_schema():
     try:
         with c, c.cursor() as cur:
             cur.execute(SCHEMA)
+            cur.execute("alter table students add column if not exists created_by text references teachers(username)")
+            # Keep legacy student records visible by assigning them to the first teacher.
+            cur.execute("update students set created_by=(select username from teachers order by created_at limit 1) where created_by is null")
     finally:
         c.close()
     _ready = True
@@ -75,7 +82,21 @@ def ensure_schema():
 
 def db():
     ensure_schema()
-    return psycopg2.connect(DATABASE_URL)
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = ThreadedConnectionPool(1, 8, DATABASE_URL)
+    return _pool.getconn()
+
+
+def release(c):
+    if _pool is not None:
+        if c.closed:
+            _pool.putconn(c, close=True)
+        else:
+            _pool.putconn(c)
+    else:
+        c.close()
 
 
 def q(sql, args=(), one=False, fetch=True):
@@ -86,7 +107,7 @@ def q(sql, args=(), one=False, fetch=True):
             if fetch and cur.description:
                 return cur.fetchone() if one else cur.fetchall()
     finally:
-        c.close()
+        release(c)
 
 
 def qm(sql, rows):
@@ -95,7 +116,7 @@ def qm(sql, rows):
         with c, c.cursor() as cur:
             cur.executemany(sql, rows)
     finally:
-        c.close()
+        release(c)
 
 
 def ok(**k):
@@ -141,6 +162,10 @@ def mine(t):
     return [r[0] for r in q("select id from subjects where owner=%s union select subject_id from subject_teachers where teacher=%s", (t, t))]
 
 
+def student_owners(t):
+    return [r[0] for r in q("select username from teachers where username=%s union select owner from subjects where id in (select subject_id from subject_teachers where teacher=%s)", (t, t))]
+
+
 def can_edit(t, sid):
     return to_int(sid) in mine(t)
 
@@ -172,9 +197,13 @@ def ms(t):
 
 def state(role, uid):
     T = role == "teacher"
-    S = {"teachers": [{"id": a, "name": b, "email": c} for a, b, c in q("select username,name,email from teachers order by created_at")]}
-    rows = q("select id,name,class,email,phone from students order by name") if T else q("select id,name,class,email,phone from students where id=%s", (uid,))
-    S["students"] = [{"id": a.strip(), "name": b, "cls": c or "", "email": d or "", "phone": e or ""} for a, b, c, d, e in rows]
+    S = {"teachers": [{"id": a, "name": b} for a, b in q("select username,name from teachers order by created_at")]}
+    owners = student_owners(uid) if T else []
+    rows = q("select id,name,class,email,phone,created_by from students where created_by = any(%s) order by name", (owners,)) if T else q("select id,name,class,email,phone,created_by from students order by name")
+    S["students"] = [{"id": a.strip(), "name": b, "cls": c or "", "email": (d or "") if T and o == uid else "", "phone": (e or "") if T and o == uid else "", "canManage": T and o == uid} for a, b, c, d, e, o in rows]
+    if not T:
+        own = q("select id,name,class,email,phone from students where id=%s", (uid,))
+        S["me_student"] = {"id": own[0][0].strip(), "name": own[0][1], "cls": own[0][2] or "", "email": own[0][3] or "", "phone": own[0][4] or ""} if own else None
     co = {}
     for s, t in q("select subject_id,teacher from subject_teachers"):
         co.setdefault(s, []).append(t)
@@ -276,26 +305,29 @@ def A_add_student(d, me):
     if not name:
         return err("Name is required.")
     sid, pw = new_sid(), new_pw()
-    q("insert into students(id,name,class,email,phone,pw_hash) values(%s,%s,%s,%s,%s,%s)",
-      (sid, name, clip(d, "cls"), clip(d, "email"), clip(d, "phone", 30), generate_password_hash(pw)), fetch=False)
+    q("insert into students(id,name,class,email,phone,pw_hash,created_by) values(%s,%s,%s,%s,%s,%s,%s)",
+      (sid, name, clip(d, "cls"), clip(d, "email"), clip(d, "phone", 30), generate_password_hash(pw), me[1]), fetch=False)
     return ok(cred={"id": sid, "pw": pw, "name": name})
 
 
 def A_edit_student(d, me):
-    q("update students set name=%s,class=%s,email=%s,phone=%s where id=%s",
-      (clip(d, "name", 80), clip(d, "cls"), clip(d, "email"), clip(d, "phone", 30), clip(d, "id")), fetch=False)
+    q("update students set name=%s,class=%s,email=%s,phone=%s where id=%s and created_by=%s",
+      (clip(d, "name", 80), clip(d, "cls"), clip(d, "email"), clip(d, "phone", 30), clip(d, "id"), me[1]), fetch=False)
     return ok()
 
 
 def A_reset_pw(d, me):
     sid, pw = clip(d, "id"), new_pw()
-    r = q("update students set pw_hash=%s where id=%s returning name", (generate_password_hash(pw), sid), one=True)
+    r = q("update students set pw_hash=%s where id=%s and created_by=%s returning name", (generate_password_hash(pw), sid, me[1]), one=True)
     return ok(cred={"id": sid, "pw": pw, "name": r[0]}) if r else err("Student not found.", 404)
 
 
 def A_del_student(d, me):
-    q("delete from messages where sender=%s or receiver=%s", (clip(d, "id"), clip(d, "id")), fetch=False)
-    q("delete from students where id=%s", (clip(d, "id"),), fetch=False)
+    sid = clip(d, "id")
+    if not q("select 1 from students where id=%s and created_by=%s", (sid, me[1]), one=True):
+        return err("Student not found.", 404)
+    q("delete from messages where sender=%s or receiver=%s", (sid, sid), fetch=False)
+    q("delete from students where id=%s and created_by=%s", (sid, me[1]), fetch=False)
     return ok()
 
 
@@ -340,7 +372,7 @@ def A_save_att(d, me):
         return err("You do not teach this subject.", 403)
     m = d.get("marks") or {}
     qm("insert into attendance(subject_id,student_id,present,total) values(%s,%s,%s,1) on conflict (subject_id,student_id) do update set total=attendance.total+1, present=attendance.present+excluded.present",
-       [(sid, r[0], 0 if m.get(r[0].strip()) is False else 1) for r in q("select id from students")])
+       [(sid, r[0], 0 if m.get(r[0].strip()) is False else 1) for r in q("select id from students where created_by=(select owner from subjects where id=%s)", (sid,))])
     return ok()
 
 
@@ -351,8 +383,9 @@ def A_save_marks(d, me):
     title, mx, sc = clip(d, "title", 80), float(d.get("max") or 0), d.get("scores") or {}
     if not title or mx <= 0:
         return err("Enter a test name and a maximum.")
+    owned = {r[0].strip() for r in q("select id from students where created_by=(select owner from subjects where id=%s)", (sid,))}
     qm("insert into marks(subject_id,student_id,title,score,max_score) values(%s,%s,%s,%s,%s)",
-       [(sid, k, title, float(v), mx) for k, v in sc.items()])
+       [(sid, k, title, float(v), mx) for k, v in sc.items() if k in owned])
     return ok()
 
 
@@ -410,8 +443,12 @@ def A_set_tt(d, me):
 
 def A_send_msg(d, me):
     to = clip(d, "to")
-    table = "teachers where username" if me[0] == "student" else "students where id"
-    if not q(f"select 1 from {table}=%s", (to,), one=True):
+    if me[0] == "student":
+        allowed = q("select 1 from teachers where username=%s", (to,), one=True) or \
+                  (to != me[1] and q("select 1 from students where id=%s", (to,), one=True))
+    else:
+        allowed = q("select 1 from students where id=%s and created_by=any(%s)", (to, student_owners(me[1])), one=True)
+    if not allowed:
         return err("You cannot message that person.", 403)
     fc = file_cols(d.get("file"))
     text = clip(d, "text", 2000)

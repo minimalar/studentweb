@@ -24,7 +24,7 @@ function authView(){const m=auth.mode;let f;
  if(m==="signup"){f=!auth.pend?`<form data-f="code"><label class="f">Full name<input name="name" required></label><label class="f">Unique username<input name="user" required pattern="[a-zA-Z0-9_]{3,16}" title="3 to 16 letters, numbers or underscores"></label><label class="f">Email<input name="email" type="email" required></label><label class="f">Password<input name="pw" type="password" minlength="6" required></label><button class="btn alt">Send verification code</button></form>`
  :`<div class="mail"><b>📧 Check your email</b><div>We sent a 6-digit code to ${esc(auth.pend.email)}. It expires in 10 minutes.</div><div class="muted">Not there? Check spam, or send a new code.</div></div><form data-f="verify"><label class="f">Enter the 6-digit code<input name="code" inputmode="numeric" maxlength="6" required></label><button class="btn alt">Verify and create account</button><button type="button" class="btn" data-act="resend">Send a new code</button></form>`}
  else f=`<form data-f="login"><label class="f">${m==="student"?"Student ID (8 digits)":"Teacher username"}<input name="id" required></label><label class="f">Password<input name="pw" type="password" required></label><button class="btn alt">Log in</button></form><div class="hint">${m==="student"?"Your teacher gives you the 8-digit ID and password.":"New teacher? Choose Teacher sign up."}</div>`;
- return `<div class="auth"><div><h1>School life, sorted.</h1><p class="muted" style="font-size:1.1rem;max-width:34ch">Notes, attendance, marks and a chat with your teacher, all in one place.</p><div class="stk"><span>📚</span><span>✅</span><span>💬</span><span>🎓</span></div></div>
+  return `<div class="auth"><div><h1>School life, sorted.</h1><p class="muted" style="font-size:1.1rem;max-width:34ch">Notes, attendance, marks and messages with teachers and classmates, all in one place.</p><div class="stk"><span>📚</span><span>✅</span><span>💬</span><span>🎓</span></div></div>
  <div class="card"><div class="tabs">${[["student","Student login"],["teacher","Teacher login"],["signup","Teacher sign up"]].map(t=>`<button data-act="mode" data-v="${t[0]}" aria-pressed="${m===t[0]}">${t[1]}</button>`).join("")}</div><div class="err" role="alert">${esc(auth.err)}</div>${f}</div></div>`}
 
 function shell(){const T=me.role==="teacher",rq=DB.reqs.filter(r=>r.to===me.id&&r.st==="pending").length;
@@ -36,16 +36,17 @@ const V={
  thome(){const subs=mySubs(),rq=DB.reqs.filter(r=>r.to===me.id&&r.st==="pending").length;
   return V.hero("Hello, "+esc(tn(me.id))+" 👋","Here is what is happening across your classes.")+
   `<div class="stats">${[["🧑‍🎓",DB.students.length,"Students"],["📘",subs.length+"/3","Your subjects"],["📨",rq,"Pending requests"],["📢",DB.ann.length,"News posts"]].map(x=>`<div class="stat card"><span class="si">${x[0]}</span><div><div class="big">${x[1]}</div><div class="muted">${x[2]}</div></div></div>`).join("")}</div>
+  ${DB.students.length?"":`<div class="card" style="margin-bottom:18px"><h3>Your roster starts here</h3><p class="muted">Students are added by teachers, so your new account is ready for you to add your own students.</p><button class="btn alt" data-act="tab" data-v="students">＋ Add your first student</button></div>`}
   <div class="grid"><div class="card"><h3>Quick actions</h3><div class="qa">${[["students","➕ Add student"],["att","🗓️ Mark attendance"],["marks","📝 Enter marks"],["notes","📎 Share notes"],["ann","📢 Post news"]].map(a=>`<button class="btn" data-act="tab" data-v="${a[0]}">${a[1]}</button>`).join("")}</div></div>
   <div class="card"><h3>Your subjects</h3><div style="margin-top:10px">${subs.map(chip).join("")||"<span class='muted'>No subjects yet.</span>"}</div></div>
   <div class="card"><h3>Latest news</h3>${DB.ann.slice(0,2).map(a=>`<div class="row"><span>${a.hot?"📌 ":""}${esc(a.title)}</span></div>`).join("")||"<span class='muted'>Nothing yet.</span>"}</div></div>`},
- shome(){const s=DB.students.find(x=>x.id===me.id);let p=0,t=0;DB.subjects.forEach(b=>{const a=(DB.att[b.id]||{})[me.id];if(a){p+=a.p;t+=a.t}});
+ shome(){const s=DB.me_student||DB.students.find(x=>x.id===me.id);if(!s)return `<div class="card"><h2>Student profile unavailable</h2><p class="muted">Ask your teacher to check your account.</p></div>`;let p=0,t=0;DB.subjects.forEach(b=>{const a=(DB.att[b.id]||{})[me.id];if(a){p+=a.p;t+=a.t}});
   const at=t?Math.round(p/t*100):0,mk=DB.marks.filter(m=>m.stu===me.id),avg=mk.length?Math.round(mk.reduce((a,m)=>a+m.score/m.max*100,0)/mk.length):0;
   const dw=(new Date().getDay()+6)%7,today=dw<5?[0,1,2,3,4].map(j=>DB.tt[dw+"-"+j]).filter(Boolean):[];
   return V.hero("Hi, "+esc(s.name)+" 👋",esc(s.cls)+" · ID "+s.id)+
   `<div class="grid"><div class="card ringc"><div class="ring" style="--p:${at}"><span>${at}%</span></div><div><h3>Attendance</h3><div class="muted">${at<75?"Below 75%. Try not to miss classes.":"Great, you are on track."}</div></div></div>
   <div class="card ringc"><div class="ring" style="--p:${avg}"><span>${avg}%</span></div><div><h3>Average marks</h3><div class="muted">${mk.length} test${mk.length===1?"":"s"} so far</div></div></div>
-  <div class="card"><h3>Have a doubt?</h3><p class="muted">Ask your teacher in chat.</p><button class="btn alt" data-act="chat">💬 Open chat</button></div></div>
+  <div class="card"><h3>Stay in touch</h3><p class="muted">Message a teacher or classmate if you have a question.</p><button class="btn alt" data-act="chat">💬 Open messages</button></div></div>
   <div class="grid"><div class="card"><h3>Today’s classes</h3><div style="margin-top:10px">${today.map(v=>`<div class="row"><span>${V.ttc(v)}</span></div>`).join("")||"<span class='muted'>No classes scheduled today.</span>"}</div></div>
   <div class="card"><h3>Latest news</h3>${DB.ann.slice(0,3).map(a=>`<div class="row"><span>${a.hot?"📌 ":""}${esc(a.title)}</span></div>`).join("")||"<span class='muted'>Nothing yet.</span>"}</div></div>`},
  tstudents(){const e=ui.edit&&DB.students.find(s=>s.id===ui.edit),c=ui.cred;
@@ -54,7 +55,7 @@ const V={
   ${c?`<div class="card cred"><b>New login created</b><div>Name: ${esc(c.name)} · ID: <b>${c.id}</b> · Password: <b>${esc(c.pw)}</b></div></div>`:""}
   <div class="card" style="margin-top:14px"><h3>${e?"Edit student":"Add a student"}</h3><form class="f2" data-f="${e?"editstu":"addstu"}">${e?`<input type="hidden" name="id" value="${e.id}">`:""}${fld(e)}<button class="btn alt">${e?"Save changes":"Add student"}</button>${e?`<button type="button" class="btn" data-act="canceledit">Cancel</button>`:""}</form></div>
   <div style="display:flex;justify-content:space-between;align-items:center;margin:22px 0 8px"><h3>All student logins (${DB.students.length})</h3></div>
-  <div class="card scroll"><table><tr><th>Name</th><th>User ID</th><th>Password</th><th>Class</th><th>Contact</th><th></th></tr>${DB.students.map(s=>`<tr><td>${av(s.name)}${esc(s.name)}</td><td><b>${s.id}</b></td><td class="muted">shown once</td><td>${esc(s.cls)}</td><td>${esc(s.email||s.phone||"-")}</td><td><button class="btn sm" data-act="edit" data-v="${s.id}">Edit</button> <button class="btn sm" data-act="reset" data-v="${s.id}">New password</button> <button class="btn sm" data-act="delstu" data-v="${s.id}">Remove</button></td></tr>`).join("")||`<tr><td colspan="6">No students yet. Add the first one above.</td></tr>`}</table></div>`},
+  <div class="card scroll"><table><tr><th>Name</th><th>User ID</th><th>Password</th><th>Class</th><th>Contact</th><th></th></tr>${DB.students.map(s=>`<tr><td>${av(s.name)}${esc(s.name)}</td><td><b>${s.id}</b></td><td class="muted">shown once</td><td>${esc(s.cls)}</td><td>${esc(s.email||s.phone||"-")}</td><td>${s.canManage?`<button class="btn sm" data-act="edit" data-v="${s.id}">Edit</button> <button class="btn sm" data-act="reset" data-v="${s.id}">New password</button> <button class="btn sm" data-act="delstu" data-v="${s.id}">Remove</button>`:`<span class="muted">Shared subject</span>`}</td></tr>`).join("")||`<tr><td colspan="6">No students yet. Add the first one above.</td></tr>`}</table></div>`},
  tsubjects(){const os=ownSubs(),sent=DB.reqs.filter(r=>r.from===me.id);
   return `<h2>Subjects</h2><p class="muted">You can handle up to 3 subjects. Invite another teacher to share a subject. They can mark attendance and marks only after they accept.</p>
   <div class="grid"><div class="card"><h3>Add a subject</h3><form class="f2" data-f="addsub"><label class="f">Subject name<input name="name" required></label><button class="btn alt">Add subject</button></form></div>
@@ -82,16 +83,16 @@ const V={
  list(){return `<div class="grid">${DB.notes.map(n=>{const s=DB.subjects.find(x=>x.id===n.sub);return `<div class="card note">${s?chip(s):""}<h3 style="margin-top:8px">${esc(n.title)}</h3><div class="muted">${esc(tn(n.by))} · ${new Date(n.ts).toLocaleDateString("en-IN")}</div><p>${esc(n.text)}</p>${fileHtml(n.file)}${me.role==="teacher"&&canEdit(n.sub)?`<div style="margin-top:10px"><button class="btn sm" data-act="delnote" data-v="${n.id}">Delete note</button></div>`:""}</div>`}).join("")||`<div class="card muted">No notes yet.</div>`}</div>`}
 };
 
-function peers(){const L=me.role==="student"?DB.teachers.map(t=>({id:t.id,name:t.name})):DB.students.map(s=>({id:s.id,name:s.name}));
+function peers(){const L=me.role==="student"?[...DB.teachers.map(t=>({id:t.id,name:t.name})),...DB.students.filter(s=>s.id!==me.id).map(s=>({id:s.id,name:s.name}))]:DB.students.map(s=>({id:s.id,name:s.name}));
  const last=id=>DB.msgs.reduce((m,x)=>(x.from===id||x.to===id)&&(x.from===me.id||x.to===me.id)?Math.max(m,x.ts):m,0);return L.sort((a,b)=>last(b.id)-last(a.id))}
 function chatView(){let h=`<button id="fab" data-act="chat" aria-label="Open chat">💬</button>`;if(!ui.open)return h;
  const P=peers();if(!ui.peer||!P.find(p=>p.id===ui.peer))ui.peer=P[0]&&P[0].id;
  const th=DB.msgs.filter(m=>(m.from===me.id&&m.to===ui.peer)||(m.from===ui.peer&&m.to===me.id));
- return h+`<aside id="dr" aria-label="Chat"><div class="hd"><h3>💬 Chat</h3><button class="btn sm" data-act="chat">Close</button></div>
- <div class="peers">${P.map(p=>`<button data-act="peer" data-v="${p.id}" aria-current="${p.id===ui.peer}">${av(p.name)}${esc(p.name)}</button>`).join("")||"<span class='muted'>No one to chat with yet.</span>"}</div>
+ return h+`<aside id="dr" aria-label="Messages"><div class="hd"><div><h3>💬 Messages</h3><div class="muted">Teachers and classmates</div></div><button class="btn sm" data-act="chat">Close</button></div>
+ <div class="peers">${P.map(p=>`<button data-act="peer" data-v="${p.id}" aria-current="${p.id===ui.peer}">${av(p.name)}${esc(p.name)}</button>`).join("")||"<span class='muted'>Your teacher will appear here. Classmates appear after teachers add students.</span>"}</div>
  <div id="thr">${th.map(m=>`<div class="msg ${m.from===me.id?"me":""}">${esc(m.text)}${fileHtml(m.file)}<small>${new Date(m.ts).toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"})}</small></div>`).join("")||`<div class="muted" style="margin:auto;text-align:center">Say hello 👋<br>Ask a doubt or share a file.</div>`}</div>
  ${ui.emoji?`<div class="emo">${EMO.map(e=>`<button data-act="ins" data-v="${e}">${e}</button>`).join("")}</div>`:""}
- <form class="comp" data-f="send"><button type="button" data-act="emoji" aria-label="Emoji">😊</button><label aria-label="Attach file">📎<input id="cfile" type="file" hidden></label><input id="cin" type="text" placeholder="Type a message" autocomplete="off"><button class="btn alt">Send</button></form></aside>`}
+ ${ui.peer?`<form class="comp" data-f="send"><button type="button" data-act="emoji" aria-label="Emoji">😊</button><label aria-label="Attach file">📎<input id="cfile" type="file" hidden></label><input id="cin" type="text" placeholder="Type a message" autocomplete="off"><button class="btn alt">Send</button></form>`:""}</aside>`}
 
 function render(){$("app").innerHTML=me?shell():authView();$("chat").innerHTML=me?chatView():"";const t=$("thr");if(t)t.scrollTop=t.scrollHeight;const c=$("cin");if(c)c.value=ui.draft}
 async function sync(){const r=await api("/api/state",{});if(r.ok){DB=r.state;me=r.me;SIG=r.sig}else if(r.auth===false){TOK="";me=null;try{sessionStorage.removeItem("sm-tok")}catch(x){}}return r}
@@ -126,7 +127,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
  render()});
 document.addEventListener("submit",e=>{e.preventDefault();const f=e.target,k=f.dataset.f,d=new FormData(f);
  if(k==="send"){sendMsg(ui.draft.trim());return}
- if(k==="login"){api("/api/login",{role:auth.mode,id:d.get("id").trim(),pw:d.get("pw")}).then(r=>{if(r.ok)return loggedIn(r);auth.err=r.error||"ID or password is incorrect.";render()});return}
+ if(k==="login"){const b=f.querySelector("button");if(b){b.disabled=true;b.textContent="Signing in…"}api("/api/login",{role:auth.mode,id:d.get("id").trim(),pw:d.get("pw")}).then(r=>{if(r.ok)return loggedIn(r);auth.err=r.error||"ID or password is incorrect.";render()});return}
  if(k==="code"){const u=d.get("user").trim().toLowerCase();
   if(!/[a-z]/.test(u)){auth.err="Username needs at least one letter.";render();return}
   const p={name:d.get("name").trim(),id:u,email:d.get("email").trim(),pw:d.get("pw")};

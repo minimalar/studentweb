@@ -3,7 +3,9 @@ create table if not exists teachers(
   username text primary key, name text not null, email text not null unique, pw_hash text not null,
   created_at timestamptz default now());
 create table if not exists students(
-  id char(8) primary key, name text not null, class text, email text, phone text, pw_hash text not null);
+  id char(8) primary key, name text not null, class text, email text, phone text, pw_hash text not null,
+  created_by text references teachers(username));
+alter table students add column if not exists created_by text references teachers(username);
 create table if not exists subjects(
   id serial primary key, name text not null, owner text not null references teachers(username));
 create table if not exists subject_teachers(
